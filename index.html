@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ramo Image Studio V5</title>
+<title>Ramo Image Studio V5.1</title>
 <script src="https://js.puter.com/v2/"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <style>
@@ -33,7 +33,7 @@ button:disabled{opacity:.5;cursor:wait}
 <body>
 
 <header>
-<h2>RAMO IMAGE STUDIO V5</h2>
+<h2>RAMO IMAGE STUDIO V5.1</h2>
 <p>Puter AI · Photorealism · Full HD</p>
 </header>
 
@@ -181,9 +181,24 @@ async function generate(job){
    "horizontal 16:9 framing, no text, no watermark, "+
    "no illustration, no CGI.";
 
-  const img=await puter.ai.txt2img(prompt,{
-   model:job.model
-  });
+  const generated=job.generated || await puter.ai.txt2img(prompt,{model:job.model});
+  job.generated=generated;
+  let sourceURL;
+  let img;
+  try {
+   const response=await fetch(generated.src,{mode:"cors"});
+   if(!response.ok)throw Error("HTTP "+response.status);
+   sourceURL=URL.createObjectURL(await response.blob());
+   img=new Image();img.src=sourceURL;await img.decode();
+  }catch(e){
+   if(sourceURL)URL.revokeObjectURL(sourceURL);
+   const preview=new Image();preview.src=generated.src;
+   const link=document.createElement("a");link.href=generated.src;link.target="_blank";link.rel="noopener";link.textContent="Orijinali aç / sağ tıkla kaydet";
+   job.result.replaceChildren(preview,link);
+   job.state="preview";
+   job.status.textContent="Üretildi; sunucu CORS nedeniyle PNG ve ZIP aktarımına izin vermiyor.";
+   return;
+  }
 
   if(!img.complete || !img.naturalWidth){
    await img.decode();
@@ -205,6 +220,7 @@ async function generate(job){
   const h=img.naturalHeight*scale;
 
   ctx.drawImage(img,(1920-w)/2,(1080-h)/2,w,h);
+  URL.revokeObjectURL(sourceURL);
 
   job.blob=await new Promise((resolve,reject)=>{
    canvas.toBlob(b=>{
@@ -245,7 +261,7 @@ async function generate(job){
   const retry=document.createElement("button");
   retry.textContent="Tekrar Dene";
   retry.onclick=()=>{
-   if(!confirm("Yeni üretim isteği bakiyeni kullanabilir. Devam?"))return;
+   if(!job.generated && !confirm("Yeni üretim isteği bakiyeni kullanabilir. Devam?"))return;
    job.state="waiting";
    job.result.replaceChildren();
    pump();
