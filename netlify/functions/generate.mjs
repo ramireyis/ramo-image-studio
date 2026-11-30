@@ -15,66 +15,59 @@ export const handler = async (event) => {
   const { CF_ACCOUNT_ID, CF_API_TOKEN } = process.env;
 
   if (!CF_ACCOUNT_ID || !CF_API_TOKEN)
-    return reply(503, { error: 'API ayarları eksik' });
+    return reply(503, { error: 'API ayarlari eksik' });
 
   try {
     const { prompt } = JSON.parse(event.body || '{}');
 
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 3000)
-      return reply(400, { error: '1–3000 karakter prompt yaz.' });
-
-    const form = new FormData();
-
-    form.append(
-      'prompt',
-      prompt + ' — photorealistic professional photography, natural textures, cinematic wide composition, no text, no watermark.'
-    );
-
-    form.append('width', '1024');
-    form.append('height', '576');
+      return reply(400, { error: 'Gecerli prompt yaz.' });
 
     const r = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-2-klein-4b`,
+      `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/bytedance/stable-diffusion-xl-lightning`,
       {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${CF_API_TOKEN}`
+          Authorization: `Bearer ${CF_API_TOKEN}`,
+          'Content-Type': 'application/json'
         },
-        body: form,
+        body: JSON.stringify({
+          prompt: prompt + ', ultra photorealistic, professional photography, realistic skin texture, cinematic lighting, natural colors, sharp details',
+          negative_prompt: 'cartoon, anime, illustration, blurry, low quality, distorted face, bad anatomy, text, watermark',
+          width: 1024,
+          height: 576,
+          num_steps: 4,
+          guidance: 1
+        }),
         signal: AbortSignal.timeout(25000)
       }
     );
 
-    const raw = await r.text();
-    let d;
-
-    try {
-      d = JSON.parse(raw);
-    } catch {
+    if (!r.ok) {
+      const error = await r.text();
       return reply(502, {
-        error: `Cloudflare JSON yerine ${r.headers.get('content-type') || 'bilinmeyen tür'} döndürdü (HTTP ${r.status}).`
+        error: `Cloudflare ${r.status}: ${error.slice(0, 400)}`
       });
     }
 
-    if (!r.ok)
+    const type = r.headers.get('content-type') || '';
+
+    if (!type.startsWith('image/'))
       return reply(502, {
-        error: `Cloudflare HTTP ${r.status}: ${d.errors?.[0]?.message || 'Üretim hatası'}`
+        error: 'Cloudflare gorsel dondurmedi.'
       });
 
-    if (typeof d.result?.image !== 'string')
-      return reply(502, {
-        error: 'Model görsel döndürmedi'
-      });
+    const buffer = Buffer.from(await r.arrayBuffer());
 
     return reply(200, {
-      image: d.result.image
+      image: buffer.toString('base64')
     });
 
   } catch (e) {
     return reply(502, {
       error: e.name === 'TimeoutError'
-        ? 'Cloudflare 25 saniyede yanıt vermedi.'
-        : 'Üretim bağlantısı başarısız: ' + e.name
+        ? 'Uretim zaman asimina ugradi.'
+        : 'Baglanti hatasi: ' + e.message
     });
   }
 };
