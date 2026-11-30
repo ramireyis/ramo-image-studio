@@ -10,27 +10,28 @@ export const handler = async (event) => {
   });
 
   if (event.httpMethod !== 'POST')
-    return reply(405, { error: 'Yalnızca POST.' });
+    return reply(405, { error: 'POST gerekli' });
 
   const { CF_ACCOUNT_ID, CF_API_TOKEN } = process.env;
 
   if (!CF_ACCOUNT_ID || !CF_API_TOKEN)
-    return reply(503, { error: 'API ayarları eksik.' });
+    return reply(503, { error: 'API ayarları eksik' });
 
   try {
     const { prompt } = JSON.parse(event.body || '{}');
 
-    if (typeof prompt !== 'string' || !prompt.trim())
-      return reply(400, { error: 'Prompt yazmalısın.' });
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 3000)
+      return reply(400, { error: '1–3000 karakter prompt yaz.' });
 
     const form = new FormData();
 
-    form.append('prompt',
-      `${prompt}. Ultra photorealistic professional photograph, cinematic composition, natural lighting, realistic textures, lifelike details, sharp focus, wide landscape composition, no text, no watermark.`
+    form.append(
+      'prompt',
+      prompt + ' — photorealistic professional photography, natural textures, cinematic wide composition, no text, no watermark.'
     );
 
-    form.append('width', '1920');
-    form.append('height', '1080');
+    form.append('width', '1024');
+    form.append('height', '576');
 
     const r = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-2-klein-4b`,
@@ -39,31 +40,41 @@ export const handler = async (event) => {
         headers: {
           Authorization: `Bearer ${CF_API_TOKEN}`
         },
-        body: form
+        body: form,
+        signal: AbortSignal.timeout(25000)
       }
     );
 
-    const data = await r.json();
+    const raw = await r.text();
+    let d;
+
+    try {
+      d = JSON.parse(raw);
+    } catch {
+      return reply(502, {
+        error: `Cloudflare JSON yerine ${r.headers.get('content-type') || 'bilinmeyen tür'} döndürdü (HTTP ${r.status}).`
+      });
+    }
 
     if (!r.ok)
-      return reply(r.status, {
-        error: `Cloudflare (${r.status}): ${
-          data.errors?.[0]?.message || 'Üretim hatası'
-        }`
+      return reply(502, {
+        error: `Cloudflare HTTP ${r.status}: ${d.errors?.[0]?.message || 'Üretim hatası'}`
       });
 
-    if (!data.result?.image)
+    if (typeof d.result?.image !== 'string')
       return reply(502, {
-        error: 'Görsel oluşturulamadı.'
+        error: 'Model görsel döndürmedi'
       });
 
     return reply(200, {
-      image: data.result.image
+      image: d.result.image
     });
 
-  } catch (error) {
-    return reply(500, {
-      error: error.message
+  } catch (e) {
+    return reply(502, {
+      error: e.name === 'TimeoutError'
+        ? 'Cloudflare 25 saniyede yanıt vermedi.'
+        : 'Üretim bağlantısı başarısız: ' + e.name
     });
   }
 };
