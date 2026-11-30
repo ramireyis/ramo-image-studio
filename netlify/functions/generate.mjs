@@ -10,21 +10,25 @@ export const handler = async (event) => {
   });
 
   if (event.httpMethod !== 'POST')
-    return reply(405, { error: 'POST gerekli' });
+    return reply(405, { error: 'POST gerekli.' });
 
   const { CF_ACCOUNT_ID, CF_API_TOKEN } = process.env;
 
   if (!CF_ACCOUNT_ID || !CF_API_TOKEN)
-    return reply(503, { error: 'API ayarlari eksik' });
+    return reply(503, { error: 'API ayarlari eksik.' });
 
   try {
     const { prompt } = JSON.parse(event.body || '{}');
 
-    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 3000)
-      return reply(400, { error: 'Gecerli prompt yaz.' });
+    if (typeof prompt !== 'string' || !prompt.trim())
+      return reply(400, { error: 'Prompt yazmalisin.' });
+
+    const fullPrompt = (
+      prompt + ', photorealistic professional photography, cinematic wide landscape composition, realistic textures, natural lighting, no text, no watermark'
+    ).slice(0, 2048);
 
     const r = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/bytedance/stable-diffusion-xl-lightning`,
+      `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
       {
         method: 'POST',
         headers: {
@@ -32,42 +36,34 @@ export const handler = async (event) => {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          prompt: prompt + ', ultra photorealistic, professional photography, realistic skin texture, cinematic lighting, natural colors, sharp details',
-          negative_prompt: 'cartoon, anime, illustration, blurry, low quality, distorted face, bad anatomy, text, watermark',
-          width: 1024,
-          height: 576,
-          num_steps: 4,
-          guidance: 1
+          prompt: fullPrompt,
+          steps: 4
         }),
         signal: AbortSignal.timeout(25000)
       }
     );
 
-    if (!r.ok) {
-      const error = await r.text();
-      return reply(502, {
-        error: `Cloudflare ${r.status}: ${error.slice(0, 400)}`
-      });
-    }
+    const raw = await r.text();
 
-    const type = r.headers.get('content-type') || '';
-
-    if (!type.startsWith('image/'))
+    if (!r.ok)
       return reply(502, {
-        error: 'Cloudflare gorsel dondurmedi.'
+        error: `Cloudflare ${r.status}: ${raw.slice(0, 500)}`
       });
 
-    const buffer = Buffer.from(await r.arrayBuffer());
+    const data = JSON.parse(raw);
+
+    if (!data.result?.image)
+      return reply(502, {
+        error: 'Model gorsel dondurmedi.'
+      });
 
     return reply(200, {
-      image: buffer.toString('base64')
+      image: data.result.image
     });
 
   } catch (e) {
     return reply(502, {
-      error: e.name === 'TimeoutError'
-        ? 'Uretim zaman asimina ugradi.'
-        : 'Baglanti hatasi: ' + e.message
+      error: e.message
     });
   }
 };
