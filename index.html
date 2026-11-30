@@ -1,25 +1,304 @@
-<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ramo Image Studio V4</title><style>
-*{box-sizing:border-box}body{margin:0;background:#111319;color:#e9eaf0;font:15px system-ui}header{padding:20px 28px;border-bottom:1px solid #30323a;font-weight:700;font-size:20px}main{display:grid;grid-template-columns:340px 1fr;min-height:90vh}aside{padding:24px;background:#191c24;border-right:1px solid #30323a}textarea{width:100%;height:240px;resize:vertical;background:#101218;color:white;border:1px solid #404552;border-radius:12px;padding:14px;font:inherit}button,a{cursor:pointer;background:#7564ed;color:white;border:0;border-radius:9px;padding:12px;font:inherit;text-decoration:none}aside button{width:100%;margin-top:12px}small,p{color:#a9adbb}section{padding:24px}#gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px;align-items:start}article{background:#1c2029;border:1px solid #343844;border-radius:12px;padding:12px;overflow:hidden}article img,.placeholder{width:100%;aspect-ratio:16/9;object-fit:cover;background:#101218;border-radius:8px}.placeholder{display:grid;place-items:center;color:#a9adbb}.prompt{white-space:pre-wrap;overflow-wrap:anywhere;max-height:100px;overflow:auto}article button,article a{display:inline-block;margin-top:8px} @media(max-width:700px){main{display:block}aside{border:0}section{padding:15px}}
-.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:18px}.toolbar button:disabled{opacity:.4;cursor:default}.pick{display:flex;gap:8px;align-items:center;margin:0 0 8px;cursor:pointer}.pick input{width:19px;height:19px;accent-color:#7564ed}article:has(.pick input:checked){outline:2px solid #7564ed}</style><header>Ramo Image Studio · V4</header><main><aside><h2>Görsel üret</h2><p>Photorealism · 16:9 · Full HD çıktı</p><textarea id="prompt" maxlength="3000" placeholder="Prompt yaz..."></textarea><button id="add">Üret / sıraya ekle</button><button id="batch">Her satırı ayrı prompt olarak ekle</button><p id="count" aria-live="polite"></p><small>Sayfayı açık tut. İki arka plan işi eş zamanlı çalışır; yeni promptlar beklemeden eklenebilir. Full HD çıktı tarayıcıda büyütülür.</small></aside><section><h2>Görsel galerisi</h2><div class="toolbar"><button id="selectAll">Tümünü seç</button><button id="clearSelection">Seçimi kaldır</button><button id="downloadSelected" disabled>Seçilenleri indir (0)</button><button id="downloadAll" disabled>Tümünü indir</button><small id="zipStatus" aria-live="polite"></small></div><div id="gallery"></div></section></main><script>
-const input=document.querySelector('#prompt'),gallery=document.querySelector('#gallery'),count=document.querySelector('#count');const queue=[];let active=0,serial=0;const limit=2;
-function stats(){count.textContent=`${active} üretiliyor · ${queue.length} bekliyor`}
-function add(text){text=text.trim();if(!text||text.length>3000)return;const card=document.createElement('article'), preview=document.createElement('div'),p=document.createElement('p'),status=document.createElement('small');preview.className='placeholder';preview.textContent='Sırada';p.className='prompt';p.textContent=text;card.append(preview,p,status);gallery.append(card);queue.push({text,card,preview,status,id:++serial});pump()}
-function submit(batch){const t=input.value.trim();if(!t)return;(batch?t.split(/\n+/):[t]).forEach(add);input.value='';input.focus()}
-document.querySelector('#add').onclick=()=>submit(false);document.querySelector('#batch').onclick=()=>submit(true);input.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();submit(false)}};
-function pump(){while(active<limit&&queue.length){active++;run(queue.shift()).finally(()=>{active--;pump()})}stats()}
-async function run(j){j.preview.textContent='Üretiliyor…';j.status.textContent='';const start=performance.now();try{const id=crypto.randomUUID();const r=await fetch('/.netlify/functions/render-background',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,prompt:j.text}),signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Is baslatilamadi: HTTP '+r.status);let d;const deadline=Date.now()+180000;while(Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,2500));const p=await fetch('/.netlify/functions/job-status?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!p.ok)throw Error('Is durumu HTTP '+p.status);d=await p.json();if(d.error)throw Error(d.error);if(d.image)break;j.status.textContent='Arka planda üretiliyor · '+Math.round((performance.now()-start)/1000)+' sn';}if(!d?.image)throw Error('Üretim 180 saniyede tamamlanmadı.');const im=new Image();im.src=d.image.startsWith('data:')?d.image:'data:image/jpeg;base64,'+d.image;await im.decode();const c=document.createElement('canvas');c.width=1920;c.height=1080;const ctx=c.getContext('2d');ctx.imageSmoothingQuality='high';const s=Math.max(c.width/im.width,c.height/im.height);ctx.drawImage(im,(c.width-im.width*s)/2,(c.height-im.height*s)/2,im.width*s,im.height*s);const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw Error('PNG hazırlanamadı');const url=URL.createObjectURL(blob),out=new Image();out.src=url;out.alt=j.text;j.preview.replaceWith(out);const a=document.createElement('a');a.href=url;a.download=`ramo-${j.id}.png`;a.textContent='PNG indir';j.card.append(a);registerImage(j,blob,a.download);j.status.textContent=`1920×1080 · ${((performance.now()-start)/1000).toFixed(1)} sn · Kaynak ${im.width}×${im.height}`;}catch(e){j.preview.textContent='Üretim başarısız';j.status.textContent=e.message;const b=document.createElement('button');b.textContent='Tekrar dene';b.onclick=()=>{b.remove();j.preview.textContent='Sırada';queue.push(j);pump()};j.card.append(b)}}stats();
 
-const completed=new Map();let zipping=false;
-const selected=()=>Array.from(completed.values()).filter(x=>x.check.checked);
-function selectionStats(){const n=selected().length;document.querySelector('#downloadSelected').textContent='Seçilenleri indir ('+n+')';document.querySelector('#downloadSelected').disabled=zipping||!n;document.querySelector('#downloadAll').disabled=zipping||!completed.size;}
-function registerImage(j,blob,name){const label=document.createElement('label'),check=document.createElement('input');label.className='pick';check.type='checkbox';label.append(check,document.createTextNode('Seç'));j.card.prepend(label);completed.set(j.id,{blob,name,check,id:j.id});check.onchange=selectionStats;selectionStats();}
-document.querySelector('#selectAll').onclick=()=>{completed.forEach(x=>x.check.checked=true);selectionStats()};
-document.querySelector('#clearSelection').onclick=()=>{completed.forEach(x=>x.check.checked=false);selectionStats()};
-const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0});
-function crc32(bytes){let c=0xffffffff;for(const b of bytes)c=crcTable[(c^b)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
-async function makeZip(items){const parts=[],central=[];let offset=0,centralSize=0;const enc=new TextEncoder();for(const item of items){const name=enc.encode(item.name),bytes=new Uint8Array(await item.blob.arrayBuffer()),crc=crc32(bytes);const h=new Uint8Array(30+name.length),v=new DataView(h.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(12,33,true);v.setUint32(14,crc,true);v.setUint32(18,bytes.length,true);v.setUint32(22,bytes.length,true);v.setUint16(26,name.length,true);h.set(name,30);const c=new Uint8Array(46+name.length),d=new DataView(c.buffer);d.setUint32(0,0x02014b50,true);d.setUint16(4,20,true);d.setUint16(6,20,true);d.setUint16(14,33,true);d.setUint32(16,crc,true);d.setUint32(20,bytes.length,true);d.setUint32(24,bytes.length,true);d.setUint16(28,name.length,true);d.setUint32(42,offset,true);c.set(name,46);parts.push(h,item.blob);central.push(c);offset+=h.length+bytes.length;centralSize+=c.length;if(offset+centralSize>0xffffffff||items.length>65535)throw Error('ZIP çok büyük; daha az görsel seç.');}const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,items.length,true);e.setUint16(10,items.length,true);e.setUint32(12,centralSize,true);e.setUint32(16,offset,true);return new Blob([...parts,...central,end],{type:'application/zip'});}
-async function downloadZip(items){if(zipping||!items.length)return;zipping=true;selectionStats();const status=document.querySelector('#zipStatus');status.textContent='ZIP hazırlanıyor…';try{const blob=await makeZip(items.sort((a,b)=>a.id-b.id)),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ramo-images-'+Date.now()+'.zip';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);status.textContent='ZIP hazır ('+items.length+' görsel)';}catch(e){status.textContent=e.message;}finally{zipping=false;selectionStats();}}
-document.querySelector('#downloadSelected').onclick=()=>downloadZip(selected());
-document.querySelector('#downloadAll').onclick=()=>downloadZip(Array.from(completed.values()));
-selectionStats();
-</script></html>
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ramo Image Studio V5</title>
+<script src="https://js.puter.com/v2/"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b0c10;color:#fff;font-family:Arial,sans-serif}
+header{padding:24px;border-bottom:1px solid #292b35}
+header h2{margin:0}
+header p{color:#999;margin-bottom:0}
+main{display:grid;grid-template-columns:360px 1fr;gap:24px;padding:24px}
+.panel,.item{background:#161820;border:1px solid #292b35;border-radius:14px;padding:18px}
+textarea,select,input{width:100%;background:#0d0e13;color:white;border:1px solid #373945;border-radius:8px;padding:12px;margin:8px 0 16px}
+textarea{min-height:200px;resize:vertical}
+button{background:#6554e8;color:white;border:0;border-radius:8px;padding:12px 16px;cursor:pointer;margin:4px}
+button:hover{background:#8072ff}
+button:disabled{opacity:.5;cursor:wait}
+.secondary{background:#292b35}
+#gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
+.item img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
+.item p{font-size:13px;color:#aaa;overflow-wrap:anywhere}
+.item input{width:auto;margin:8px}
+.status{color:#b9afff;font-size:13px;margin:10px 0}
+.toolbar{margin-bottom:20px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<header>
+<h2>RAMO IMAGE STUDIO V5</h2>
+<p>Puter AI · Photorealism · Full HD</p>
+</header>
+
+<main>
+<section>
+<div class="panel">
+
+<button onclick="login()">Puter Hesabına Bağlan</button>
+
+<p id="account">Henüz giriş yapılmadı.</p>
+
+<label>Görsel modeli</label>
+<select id="model">
+<option value="recraft-ai/recraft-v3">Recraft V3</option>
+<option value="seedream-5-0-lite-260128">Seedream 5 Lite</option>
+<option value="black-forest-labs/flux-schnell">FLUX Schnell</option>
+</select>
+
+<label>Prompt</label>
+<textarea id="prompt" placeholder="Görsel açıklamalarını yaz. Her satır ayrı bir görsel olarak üretilecek."></textarea>
+
+<button onclick="enqueue()">Üretim Sırasına Ekle</button>
+
+<p>1920 × 1080 · PNG · 16:9</p>
+<p id="counter">Bekleyen: 0 | Üretilen: 0</p>
+<p>Üretimler Puter kullanım bakiyesinden düşebilir.</p>
+
+</div>
+</section>
+
+<section>
+<div class="toolbar">
+<button class="secondary" onclick="selectAll(true)">Tümünü Seç</button>
+<button class="secondary" onclick="selectAll(false)">Seçimi Kaldır</button>
+<button onclick="downloadZip(false)">Seçilenleri İndir</button>
+<button onclick="downloadZip(true)">Tümünü ZIP İndir</button>
+</div>
+<div id="gallery"></div>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const jobs = [];
+let active = 0;
+let sequence = 0;
+const concurrency = 2;
+
+async function login(){
+ try{
+  if(!puter.auth.isSignedIn()){
+   await puter.auth.signIn();
+  }
+  const user = await puter.auth.getUser();
+  $("account").textContent = "Bağlandı: " + user.username;
+  return true;
+ }catch(e){
+  $("account").textContent = "Giriş başarısız.";
+  return false;
+ }
+}
+
+async function enqueue(){
+ const prompts = $("prompt").value.split(/\n+/)
+  .map(s=>s.trim()).filter(Boolean);
+
+ if(!prompts.length)return alert("Prompt yaz.");
+
+ if(!puter.auth.isSignedIn()){
+  if(!await login())return;
+ }
+
+ if(!confirm(prompts.length + " görsel üretilecek. Puter bakiyesi kullanılabilir. Devam edilsin mi?"))return;
+
+ const model = $("model").value;
+ $("prompt").value = "";
+
+ for(const prompt of prompts){
+  const job = {
+   id:++sequence,
+   prompt,
+   model,
+   state:"waiting",
+   blob:null,
+   selected:false
+  };
+
+  const el = document.createElement("div");
+  el.className="item";
+
+  const title=document.createElement("strong");
+  title.textContent="Görsel "+job.id;
+
+  const desc=document.createElement("p");
+  desc.textContent=prompt;
+
+  const status=document.createElement("div");
+  status.className="status";
+  status.textContent="Sırada bekliyor";
+
+  const result=document.createElement("div");
+
+  el.append(title,desc,status,result);
+  $("gallery").appendChild(el);
+
+  job.status=status;
+  job.result=result;
+  jobs.push(job);
+ }
+
+ pump();
+}
+
+function counter(){
+ $("counter").textContent =
+ "Bekleyen: "+jobs.filter(j=>j.state==="waiting").length+
+ " | Üretiliyor: "+active+
+ " | Üretilen: "+jobs.filter(j=>j.state==="done").length;
+}
+
+function pump(){
+ while(active<concurrency){
+  const job=jobs.find(j=>j.state==="waiting");
+  if(!job)break;
+  job.state="running";
+  active++;
+  generate(job);
+ }
+ counter();
+}
+
+async function generate(job){
+ const start=Date.now();
+
+ const timer=setInterval(()=>{
+  job.status.textContent=
+   "Üretiliyor · "+Math.floor((Date.now()-start)/1000)+" sn";
+ },1000);
+
+ try{
+  const prompt=job.prompt+
+   ". Authentic photorealistic documentary photograph, "+
+   "natural lighting, realistic human anatomy, detailed "+
+   "skin textures, cinematic landscape composition, "+
+   "horizontal 16:9 framing, no text, no watermark, "+
+   "no illustration, no CGI.";
+
+  const img=await puter.ai.txt2img(prompt,{
+   model:job.model
+  });
+
+  if(!img.complete || !img.naturalWidth){
+   await img.decode();
+  }
+
+  const canvas=document.createElement("canvas");
+  canvas.width=1920;
+  canvas.height=1080;
+
+  const ctx=canvas.getContext("2d");
+  ctx.imageSmoothingQuality="high";
+
+  const scale=Math.max(
+   1920/img.naturalWidth,
+   1080/img.naturalHeight
+  );
+
+  const w=img.naturalWidth*scale;
+  const h=img.naturalHeight*scale;
+
+  ctx.drawImage(img,(1920-w)/2,(1080-h)/2,w,h);
+
+  job.blob=await new Promise((resolve,reject)=>{
+   canvas.toBlob(b=>{
+    if(b)resolve(b);
+    else reject(new Error("PNG oluşturulamadı."));
+   },"image/png");
+  });
+
+  job.url=URL.createObjectURL(job.blob);
+
+  const preview=new Image();
+  preview.src=job.url;
+
+  const check=document.createElement("input");
+  check.type="checkbox";
+  check.checked=job.selected;
+  check.onchange=()=>job.selected=check.checked;
+  job.check=check;
+
+  const label=document.createElement("label");
+  label.append(check," Seç");
+
+  const btn=document.createElement("button");
+  btn.textContent="PNG İndir";
+  btn.onclick=()=>save(job.blob,filename(job));
+
+  job.result.replaceChildren(preview,label,btn);
+  job.state="done";
+
+  job.status.textContent="Tamamlandı · "+
+   ((Date.now()-start)/1000).toFixed(1)+" sn";
+
+ }catch(e){
+  job.state="failed";
+  job.status.textContent="Hata: "+
+   (e.message||JSON.stringify(e));
+
+  const retry=document.createElement("button");
+  retry.textContent="Tekrar Dene";
+  retry.onclick=()=>{
+   if(!confirm("Yeni üretim isteği bakiyeni kullanabilir. Devam?"))return;
+   job.state="waiting";
+   job.result.replaceChildren();
+   pump();
+  };
+
+  job.result.replaceChildren(retry);
+
+ }finally{
+  clearInterval(timer);
+  active--;
+  pump();
+ }
+}
+
+function filename(job){
+ return "ramo-"+String(job.id).padStart(3,"0")+".png";
+}
+
+function selectAll(value){
+ for(const job of jobs){
+  if(job.state!=="done")continue;
+  job.selected=value;
+  if(job.check)job.check.checked=value;
+ }
+}
+
+function save(blob,name){
+ const url=URL.createObjectURL(blob);
+ const a=document.createElement("a");
+ a.href=url;
+ a.download=name;
+ document.body.appendChild(a);
+ a.click();
+ a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
+async function downloadZip(all){
+ const list=jobs.filter(j=>
+  j.state==="done" && (all||j.selected)
+ );
+
+ if(!list.length)return alert("İndirilecek görsel yok.");
+
+ const zip=new JSZip();
+
+ for(const job of list.sort((a,b)=>a.id-b.id)){
+  zip.file(filename(job),job.blob);
+ }
+
+ save(await zip.generateAsync({type:"blob"}),
+ "ramo-images.zip");
+}
+</script>
+</body>
+</html>
