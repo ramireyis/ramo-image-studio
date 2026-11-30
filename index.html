@@ -4,8 +4,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ramo Image Studio V5.1</title>
-<script src="https://js.puter.com/v2/"></script>
+<title>Ramo Image Studio V6</title>
+
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <style>
 *{box-sizing:border-box}
@@ -33,24 +33,18 @@ button:disabled{opacity:.5;cursor:wait}
 <body>
 
 <header>
-<h2>RAMO IMAGE STUDIO V5.1</h2>
-<p>Puter AI · Photorealism · Full HD</p>
+<h2>RAMO IMAGE STUDIO V6</h2>
+<p>AI Horde · Photorealism · Full HD</p>
 </header>
 
 <main>
 <section>
 <div class="panel">
 
-<button onclick="login()">Puter Hesabına Bağlan</button>
-
-<p id="account">Henüz giriş yapılmadı.</p>
+<p>AI Horde · Anonim ücretsiz erişim</p>
 
 <label>Görsel modeli</label>
-<select id="model">
-<option value="recraft-ai/recraft-v3">Recraft V3</option>
-<option value="seedream-5-0-lite-260128">Seedream 5 Lite</option>
-<option value="black-forest-labs/flux-schnell">FLUX Schnell</option>
-</select>
+<select id="model"><option value="">Otomatik SDXL</option></select>
 
 <label>Prompt</label>
 <textarea id="prompt" placeholder="Görsel açıklamalarını yaz. Her satır ayrı bir görsel olarak üretilecek."></textarea>
@@ -59,7 +53,7 @@ button:disabled{opacity:.5;cursor:wait}
 
 <p>1920 × 1080 · PNG · 16:9</p>
 <p id="counter">Bekleyen: 0 | Üretilen: 0</p>
-<p>Üretimler Puter kullanım bakiyesinden düşebilir.</p>
+<p>Üretim süresi gönüllü GPU yoğunluğuna bağlıdır.</p>
 
 </div>
 </section>
@@ -82,31 +76,28 @@ let active = 0;
 let sequence = 0;
 const concurrency = 2;
 
-async function login(){
- try{
-  if(!puter.auth.isSignedIn()){
-   await puter.auth.signIn();
-  }
-  const user = await puter.auth.getUser();
-  $("account").textContent = "Bağlandı: " + user.username;
-  return true;
- }catch(e){
-  $("account").textContent = "Giriş başarısız.";
-  return false;
- }
+async function loadModels(){
+try{const r=await fetch("https://aihorde.net/api/v2/status/models?type=image");const models=await r.json();for(const m of models.filter(m=>/realvis|juggernaut|photoreal|realistic|stable_diffusion_xl/i.test(m.name)&&m.count>0)){const o=document.createElement("option");o.value=m.name;o.textContent=m.name+" ("+m.count+" GPU)";$("model").append(o);}}catch(e){}
 }
-
+loadModels();
+async function horde(prompt,model,job){
+ const base="https://aihorde.net/api/v2";
+ const body={prompt:prompt+" ### text, watermark, illustration, CGI, cartoon, blurry",params:{width:1024,height:576,steps:20,n:1,cfg_scale:7,sampler_name:"k_euler"},nsfw:false,r2:true,shared:false};
+ body.models=[model||"stable_diffusion_xl"];
+ const r=await fetch(base+"/generate/async",{method:"POST",headers:{"Content-Type":"application/json","apikey":"0000000000","Client-Agent":"RamoImageStudio:6:anonymous"},body:JSON.stringify(body)});
+ const d=await r.json();if(!r.ok||!d.id)throw Error(d.message||"Horde HTTP "+r.status);
+ const deadline=Date.now()+600000;
+ while(Date.now()<deadline){await new Promise(r=>setTimeout(r,5000));const p=await fetch(base+"/generate/check/"+d.id);if(!p.ok)throw Error("Horde HTTP "+p.status);const q=await p.json();if(q.faulted||q.is_possible===false)throw Error("Model için uygun GPU bulunamadı.");if(q.done){const a=await fetch(base+"/generate/status/"+d.id);const b=await a.json();const src=b.generations?.[0]?.img;if(!src)throw Error("Görsel dönmedi.");return {src:src.startsWith("http")||src.startsWith("data:")?src:"data:image/webp;base64,"+src};}}
+ throw Error("10 dakika içinde üretim tamamlanmadı.");
+}
 async function enqueue(){
  const prompts = $("prompt").value.split(/\n+/)
   .map(s=>s.trim()).filter(Boolean);
 
  if(!prompts.length)return alert("Prompt yaz.");
 
- if(!puter.auth.isSignedIn()){
-  if(!await login())return;
- }
 
- if(!confirm(prompts.length + " görsel üretilecek. Puter bakiyesi kullanılabilir. Devam edilsin mi?"))return;
+
 
  const model = $("model").value;
  $("prompt").value = "";
@@ -181,7 +172,7 @@ async function generate(job){
    "horizontal 16:9 framing, no text, no watermark, "+
    "no illustration, no CGI.";
 
-  const generated=job.generated || await puter.ai.txt2img(prompt,{model:job.model});
+  const generated=job.generated || await horde(prompt,job.model,job);
   job.generated=generated;
   let sourceURL;
   let img;
@@ -261,7 +252,7 @@ async function generate(job){
   const retry=document.createElement("button");
   retry.textContent="Tekrar Dene";
   retry.onclick=()=>{
-   if(!job.generated && !confirm("Yeni üretim isteği bakiyeni kullanabilir. Devam?"))return;
+   if(!job.generated && !confirm("Yeni üretim başlatılsın mı?"))return;
    job.state="waiting";
    job.result.replaceChildren();
    pump();
