@@ -10,7 +10,11 @@ export const handler = async (event) => {
     form.append('prompt',prompt.trim()+'. Authentic documentary photograph, natural light, true-to-life colors, realistic skin and material textures, subtle imperfections, wide horizontal composition.');
     form.append('width','1024');
     form.append('height','576');
-    const r=await fetch(`https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-2-klein-9b`,{method:'POST',headers:{Authorization:`Bearer ${CF_API_TOKEN}`},body:form,signal:AbortSignal.timeout(25000)});
+    let r=await fetch(`https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-2-klein-9b`,{method:'POST',headers:{Authorization:`Bearer ${CF_API_TOKEN}`},body:form,signal:AbortSignal.timeout(25000)});
+    if(r.status===429 && process.env.CLOUDFLARE_BACKUP_ACCOUNT_ID && process.env.CLOUDFLARE_BACKUP_API_TOKEN) {
+      await r.body?.cancel();
+      r=await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_BACKUP_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-2-klein-9b`,{method:'POST',headers:{Authorization:`Bearer ${process.env.CLOUDFLARE_BACKUP_API_TOKEN}`},body:form,signal:AbortSignal.timeout(25000)});
+    }
     const raw=await r.text();
     let data;
     try {data=JSON.parse(raw)} catch {return reply(502,{error:'Cloudflare JSON disi yanit: HTTP '+r.status});}
